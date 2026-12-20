@@ -1,0 +1,39 @@
+name: CodeAwayHost
+options:
+  bundleIdPrefix: com.yuanyuzhou.codeaway
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+targets:
+  CodeAwayMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: MacHost/Sources
+      - path: Shared/Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yuanyuzhou.codeaway.machost
+        INFOPLIST_FILE: MacHost/Config/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MacHost/Config/CodeAwayMac.entitlements
+        CODE_SIGN_STYLE: Automatic
+        LSApplicationCategoryType: public.app-category.developer-tools
+
+schemes:
+  CodeAwayMac:
+    build:
+      targets:
+        CodeAwayMac: all
+    run:
+      config: Debug
+    launch:
+      config: Debug

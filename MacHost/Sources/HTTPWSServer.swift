@@ -144,14 +144,19 @@ final class HTTPWSServer: @unchecked Sendable {
     private func route(request: HTTPRequest, connection: NWConnection) {
         switch (request.method, request.path) {
         case ("GET", "/api/health"):
-            respondRPC(ok: true, value: [
-                "status": .string("ok"),
-                "engine": .string(HostConfig.shared.engine.rawValue),
-                "running": .int(AgentProcessManager.shared.runningCount)
-            ], connection: connection)
+            respondRPC(ok: true, value: statusValue(), connection: connection)
+
+        case ("GET", "/api/status"):
+            handleStatus(connection: connection)
+
+        case ("POST", "/api/settings"):
+            handleSettings(body: request.body, connection: connection)
 
         case ("POST", "/api/session/prompt"):
             handlePrompt(body: request.body, connection: connection)
+
+        case ("POST", "/api/session/cancel"):
+            handleCancel(body: request.body, connection: connection)
 
         case ("POST", "/api/approval"):
             handleApproval(body: request.body, connection: connection)
@@ -198,6 +203,7 @@ final class HTTPWSServer: @unchecked Sendable {
                 var producedOutput = false
 
                 let stream = AgentProcessManager.shared.streamPrompt(
+                    sessionID: sessionID,
                     engine: engine,
                     prompt: text,
                     workingDirectory: workingDirectory,
@@ -252,6 +258,78 @@ final class HTTPWSServer: @unchecked Sendable {
         connection.send(content: Data("data: [DONE]\n\n".utf8), contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
             connection.cancel()
         })
+    }
+
+    // MARK: - 状态与设置
+
+    private func statusValue() -> [String: AnyCodable] {
+        let config = HostConfig.shared
+        let engines: [[String: AnyCodable]] = AgentEngine.allCases.map { engine in
+            [
+                "id": .string(engine.rawValue),
+                "name": .string(engine.displayName),
+                "available": .bool(EngineProbe.locate(engine.binaryName) != nil)
+            ]
+        }
+        return [
+            "status": .string("ok"),
+            "hostName": .string(Host.current().localizedName ?? "Mac"),
+            "engine": .string(config.engine.rawValue),
+            "engineName": .string(config.engine.displayName),
+            "workingDirectory": .string(config.workingDirectory),
+            "apiKeyConfigured": .bool(!config.apiKey.isEmpty),
+            "running": .int(AgentProcessManager.shared.runningCount),
+            "engines": .array(engines.map { .object($0) }),
+            "version": .string("1.2.0")
+        ]
+    }
+
+    private func handleStatus(connection: NWConnection) {
+        respondRPC(ok: true, value: statusValue(), connection: connection)
+    }
+
+    private func handleSettings(body: Data?, connection: NWConnection) {
+        guard let body = body else {
+            respondRPC(ok: false, error: ("bad_request", "Missing body"), connection: connection)
+            return
+        }
+
+        do {
+            let request = try decoder.decode(RPCRequest.self, from: body)
+            if let rawEngine = request.args["engine"]?.stringValue,
+               let engine = AgentEngine(rawValue: rawEngine) {
+                HostConfig.shared.engine = engine
+            }
+            if let workingDirectory = request.args["workingDirectory"]?.stringValue {
+                let trimmed = workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    HostConfig.shared.workingDirectory = trimmed
+                }
+            }
+            respondRPC(ok: true, value: statusValue(), connection: connection)
+        } catch {
+            respondRPC(ok: false, error: ("decode_error", "\(error)"), connection: connection)
+        }
+    }
+
+    private func handleCancel(body: Data?, connection: NWConnection) {
+        guard let body = body else {
+            respondRPC(ok: false, error: ("bad_request", "Missing body"), connection: connection)
+            return
+        }
+
+        do {
+            let request = try decoder.decode(RPCRequest.self, from: body)
+            guard let sessionIDStr = request.args["sessionID"]?.stringValue,
+                  let sessionID = UUID(uuidString: sessionIDStr) else {
+                respondRPC(ok: false, error: ("bad_request", "Missing sessionID"), connection: connection)
+                return
+            }
+            AgentProcessManager.shared.cancel(sessionID: sessionID)
+            respondRPC(ok: true, value: ["cancelled": .bool(true)], connection: connection)
+        } catch {
+            respondRPC(ok: false, error: ("decode_error", "\(error)"), connection: connection)
+        }
     }
 
     private func handleApproval(body: Data?, connection: NWConnection) {

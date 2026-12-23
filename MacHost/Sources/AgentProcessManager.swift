@@ -2,11 +2,13 @@ import Foundation
 
 /// AI 引擎子进程管理器：在 Mac 上启动 Codex / Claude Code / DeepSeek / Gemini / OpenCode CLI，
 /// 以非交互模式执行 prompt，并把 stdout 逐块流式回传。
+/// 参考 DSH Go 的会话控制：每个会话可独立停止正在运行的回合。
 final class AgentProcessManager: @unchecked Sendable {
     static let shared = AgentProcessManager()
 
     private let lock = NSLock()
     private var processes: [UUID: Process] = [:]
+    private var cancelledSessions: Set<UUID> = []
 
     private init() {}
 
@@ -14,6 +16,7 @@ final class AgentProcessManager: @unchecked Sendable {
 
     /// 启动一次引擎调用，返回 stdout 文本块流。流结束即进程退出。
     func streamPrompt(
+        sessionID: UUID,
         engine: AgentEngine,
         prompt: String,
         workingDirectory: String,
@@ -27,8 +30,12 @@ final class AgentProcessManager: @unchecked Sendable {
                     return
                 }
 
+                // 同一会话重新开始时清理旧的取消标记
+                self?.lock.withLock {
+                    _ = self?.cancelledSessions.remove(sessionID)
+                }
+
                 let process = Process()
-                let processID = UUID()
                 process.executableURL = URL(fileURLWithPath: executable)
                 process.arguments = engine.promptArguments(prompt)
 
@@ -74,22 +81,27 @@ final class AgentProcessManager: @unchecked Sendable {
                 process.terminationHandler = { [weak self] proc in
                     outPipe.fileHandleForReading.readabilityHandler = nil
                     errPipe.fileHandleForReading.readabilityHandler = nil
-                    self?.lock.withLock { _ = self?.processes.removeValue(forKey: processID) }
+                    let wasCancelled = self?.lock.withLock { () -> Bool in
+                        self?.processes.removeValue(forKey: sessionID)
+                        return self?.cancelledSessions.remove(sessionID) != nil
+                    } ?? false
 
                     let remainingOut = outPipe.fileHandleForReading.readDataToEndOfFile()
                     if let text = String(data: remainingOut, encoding: .utf8), !text.isEmpty {
                         continuation.yield(text)
                     }
-                    let stderrText = stderrBox.string()
-                    if proc.terminationStatus != 0, !stderrText.isEmpty {
-                        continuation.yield("\n[\(engine.displayName) exited with code \(proc.terminationStatus)]\n\(stderrText)")
+                    if !wasCancelled, proc.terminationStatus != 0 {
+                        let stderrText = stderrBox.string()
+                        if !stderrText.isEmpty {
+                            continuation.yield("\n[\(engine.displayName) exited with code \(proc.terminationStatus)]\n\(stderrText)")
+                        }
                     }
                     continuation.finish()
                 }
 
                 do {
                     try process.run()
-                    self?.lock.withLock { self?.processes[processID] = process }
+                    self?.lock.withLock { self?.processes[sessionID] = process }
                 } catch {
                     continuation.yield("[Failed to launch \(engine.displayName): \(error.localizedDescription)]")
                     continuation.finish()
@@ -103,9 +115,19 @@ final class AgentProcessManager: @unchecked Sendable {
 
     // MARK: - 停止
 
+    /// 停止某个会话正在运行的回合（对应 DSH Go 的 session/cancel）
+    func cancel(sessionID: UUID) {
+        let process = lock.withLock { () -> Process? in
+            cancelledSessions.insert(sessionID)
+            return processes[sessionID]
+        }
+        if let process = process {
+            process.terminate()
+        }
+    }
+
     func stop(sessionID: UUID) {
-        let process = lock.withLock { processes.removeValue(forKey: sessionID) }
-        process?.terminate()
+        cancel(sessionID: sessionID)
     }
 
     func stopAll() {

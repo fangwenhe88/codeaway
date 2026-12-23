@@ -129,3 +129,9 @@ The protocol above is intentionally small and documented in [`Shared/Sources/Pro
 ## License
 
 The host code, protocol files, and documentation in this repository are released under the [MIT License](LICENSE). The **CodeAway** name, logo, and the closed-source iPhone / Apple Watch / Android apps are not covered by this license.
+
+## Host API additions (v1.2)
+
+- `GET /api/status` — engine, working directory, available CLI engines.
+- `POST /api/settings` — update the active engine and project directory.
+- `POST /api/session/cancel` — stop the running turn for a session.

@@ -135,3 +135,9 @@ The host code, protocol files, and documentation in this repository are released
 - `GET /api/status` — engine, working directory, available CLI engines.
 - `POST /api/settings` — update the active engine and project directory.
 - `POST /api/session/cancel` — stop the running turn for a session.
+
+## App 1.3 highlights
+
+- Localized in English and Spanish (app, Apple Watch app, widgets, permission prompts, App Store listing, store screenshots).
+- Voice input in the chat composer using Apple Speech framework.
+- Generic ASO positioning without third-party trademarks; canonical Privacy Policy, Terms of Use and Support pages.
